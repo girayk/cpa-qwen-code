@@ -1,0 +1,206 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-unix:
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            goos: darwin
+            goarch: arm64
+            ext: dylib
+          - os: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            ext: dylib
+          - os: ubuntu-24.04
+            goos: linux
+            goarch: amd64
+            ext: so
+          - os: ubuntu-24.04-arm
+            goos: linux
+            goarch: arm64
+            ext: so
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Run tests
+        run: |
+          go vet ./...
+          go test -v ./...
+      - name: Build & package zip
+        env:
+          CGO_ENABLED: "1"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p stage dist
+          go build -buildmode=c-shared -trimpath -ldflags "-s -w -X github.com/girayk/cpa-qwen-code/internal/cpa.Version=${VERSION}" -o "stage/qwencloud.${{ matrix.ext }}" ./cmd/qwencloud-plugin
+          rm -f stage/*.h
+          (cd stage && zip -j "../dist/qwencloud_${VERSION}_${{ matrix.goos }}_${{ matrix.goarch }}.zip" "qwencloud.${{ matrix.ext }}")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qwencloud-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*.zip
+
+  build-windows:
+    strategy:
+      matrix:
+        include:
+          - os: windows-2025
+            goarch: amd64
+          - os: windows-11-arm
+            goarch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Install ARM64 C compiler (llvm-mingw)
+        if: matrix.goarch == 'arm64'
+        shell: bash
+        env:
+          RELEASE: "20261202"
+          ARCHIVE: llvm-mingw-20261202-ucrt-aarch64
+          SHA256: cd0f47fbc4ce22b9b584fc57e0b9a0107fca4230c462c26302415834fa880d0a
+        run: |
+          set -euo pipefail
+          curl -fsSLo "$RUNNER_TEMP/$ARCHIVE.zip" "https://github.com/mstorsjo/llvm-mingw/releases/download/$RELEASE/$ARCHIVE.zip"
+          echo "$SHA256  $RUNNER_TEMP/$ARCHIVE.zip" | sha256sum -c
+          powershell -NoProfile -Command "Expand-Archive -Path '$RUNNER_TEMP/$ARCHIVE.zip' -DestinationPath '$RUNNER_TEMP' -Force"
+          echo "CC=$(cygpath -w "$RUNNER_TEMP/$ARCHIVE/bin/aarch64-w64-mingw32-clang.exe")" >> "$GITHUB_ENV"
+      - name: Run tests
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go vet ./...
+          go test -v ./...
+      - name: Build & package zip
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          GOOS: windows
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p stage dist
+          go build -buildmode=c-shared -trimpath -ldflags "-s -w -X github.com/girayk/cpa-qwen-code/internal/cpa.Version=${VERSION}" -o "stage/qwencloud.dll" ./cmd/qwencloud-plugin
+          rm -f stage/*.h
+          powershell -NoProfile -Command "Compress-Archive -Path 'stage/qwencloud.dll' -DestinationPath 'dist/qwencloud_${VERSION}_windows_${{ matrix.goarch }}.zip' -Force"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qwencloud-windows-${{ matrix.goarch }}
+          path: dist/*.zip
+
+  publish:
+    needs: [build-unix, build-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Validate 6 zips, layout, and generate checksums.txt
+        env:
+          PLUGIN_ID: qwencloud
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re, zipfile
+
+          plugin_id = os.environ["PLUGIN_ID"]
+          tag = os.environ["TAG_NAME"]
+          assert re.fullmatch(r"v\d+\.\d+\.\d+", tag), f"Invalid release tag: {tag}"
+          version = tag[1:]
+
+          expected = {
+              f"{plugin_id}_{version}_darwin_amd64.zip": f"{plugin_id}.dylib",
+              f"{plugin_id}_{version}_darwin_arm64.zip": f"{plugin_id}.dylib",
+              f"{plugin_id}_{version}_linux_amd64.zip": f"{plugin_id}.so",
+              f"{plugin_id}_{version}_linux_arm64.zip": f"{plugin_id}.so",
+              f"{plugin_id}_{version}_windows_amd64.zip": f"{plugin_id}.dll",
+              f"{plugin_id}_{version}_windows_arm64.zip": f"{plugin_id}.dll",
+          }
+
+          art_dir = pathlib.Path("artifacts")
+          actual = sorted(p.name for p in art_dir.glob("*.zip"))
+          assert actual == sorted(expected), f"Zip mismatch.\nExpected: {sorted(expected)}\nActual:   {actual}"
+
+          for zip_name, bin_name in expected.items():
+              with zipfile.ZipFile(art_dir / zip_name) as zf:
+                  names = zf.namelist()
+                  assert names == [bin_name], f"{zip_name} must contain only [{bin_name}], got {names}"
+          print(f"Verified all 6 archives and zip-root binaries for {plugin_id} v{version}.")
+          PY
+          cd artifacts
+          LC_ALL=C sha256sum *.zip > checksums.txt
+          sha256sum -c checksums.txt
+      - name: Generate Plugins Store registry.json snippet
+        env:
+          PLUGIN_ID: qwencloud
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p store-summary
+          python3 - <<'PY'
+          import json, os, pathlib, re
+
+          plugin_id = os.environ["PLUGIN_ID"]
+          tag = os.environ["TAG_NAME"]
+          repo = os.environ["REPO"]
+          entry_path = pathlib.Path(".github/store-entry.json")
+          entry = json.loads(entry_path.read_text(encoding="utf-8"))
+
+          for field in ("id", "name", "description", "author", "repository"):
+              assert entry.get(field), f"Missing required store-entry field: {field}"
+          assert entry["id"] == plugin_id, f"id mismatch: {entry['id']} != {plugin_id}"
+          assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", entry["id"]), "Invalid plugin id"
+          assert entry["repository"] == f"https://github.com/{repo}", f"Unexpected repository: {entry['repository']}"
+          assert "version" not in entry or not str(entry["version"]).startswith("v"), "version must not start with v"
+          assert entry.get("locales", {}).get("zh-CN", {}).get("description"), "Missing locales.zh-CN.description"
+
+          snippet = json.dumps(entry, indent=2, ensure_ascii=False)
+          pathlib.Path("store-summary/registry-snippet.json").write_text(snippet + "\n", encoding="utf-8")
+
+          checksums = pathlib.Path("artifacts/checksums.txt").read_text(encoding="utf-8").strip().splitlines()
+          summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a", encoding="utf-8") as fh:
+              fh.write(f"## Release `{plugin_id}` `{tag}` — Plugins Store Verification\n\n")
+              fh.write("All 6 platform zips and root-only binaries passed validation. ")
+              fh.write("Note: CLIProxyAPI reads the latest GitHub Release automatically; you only need to update `registry.json` if metadata changed.\n\n")
+              fh.write("### Checksums\n\n```text\n")
+              fh.write("\n".join(checksums) + "\n```\n\n")
+              fh.write("### `registry.json` Entry Snippet\n\n```json\n")
+              fh.write(snippet + "\n```\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: registry-snippet
+          path: store-summary/registry-snippet.json
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.zip
+            artifacts/checksums.txt
+          generate_release_notes: true

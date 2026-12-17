@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Connect QwenCloud — CLIProxyAPI</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #171a23;
+    --border: #262b38;
+    --text: #e6e9f2;
+    --muted: #8f98ad;
+    --accent: #4f6dff;
+    --accent-hover: #3b58e8;
+    --ok: #22c55e;
+    --ok-bg: rgba(34, 197, 94, 0.12);
+    --warn: #f59e0b;
+    --warn-bg: rgba(245, 158, 11, 0.12);
+    --err: #ef4444;
+    --err-bg: rgba(239, 68, 68, 0.12);
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --border: #dde2ee;
+      --text: #141824;
+      --muted: #5a647a;
+      --ok-bg: rgba(34, 197, 94, 0.12);
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --err-bg: rgba(239, 68, 68, 0.10);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: 20px;
+  }
+  .card {
+    width: 100%;
+    max-width: 480px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 26px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+  }
+  .header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 10px;
+    display: block; flex-shrink: 0;
+  }
+  h1 { margin: 0; font-size: 18px; }
+  .sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .section {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+  }
+  .step-title {
+    font-size: 12px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--muted); margin-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  label { display: block; font-size: 13px; margin: 10px 0 4px; color: var(--text); font-weight: 500; }
+  input[type="text"], input[type="password"], input[type="url"] {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  input:focus { border-color: var(--accent); }
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-top: 8px;
+  }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .badge.muted { background: var(--border); color: var(--muted); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .hint a { color: var(--accent); text-decoration: none; }
+  .hint a:hover { text-decoration: underline; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; font-size: 12px; color: var(--muted); user-select: none; }
+  button {
+    width: 100%;
+    padding: 11px 14px;
+    border-radius: 9px;
+    border: none;
+    font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease;
+  }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn-secondary {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    margin-top: 6px;
+  }
+  .btn-secondary:hover:not(:disabled) { border-color: var(--accent); }
+  .status {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    display: none;
+    word-break: break-word;
+  }
+  .status.show { display: block; }
+  .status.err { background: var(--err-bg); color: var(--err); }
+  .status.ok { background: var(--ok-bg); color: var(--ok); }
+  .status.warn { background: var(--warn-bg); color: var(--warn); }
+  .oauth-link {
+    display: block; margin-top: 8px; font-size: 12px;
+    color: var(--accent); word-break: break-all;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <img src="/logo.png" class="logo" alt="QwenCloud" />
+      <div>
+        <h1>QwenCloud (Token Plan)</h1>
+        <p class="sub">Local login for CLIProxyAPI — runs only on 127.0.0.1</p>
+      </div>
+    </div>
+
+    <form id="loginForm">
+      <div class="section">
+        <div class="step-title"><span>Step 1 · API Key</span><span>Required</span></div>
+        <label for="apiKey">API Key</label>
+        <input id="apiKey" type="password" placeholder="sk-sp-..." autocomplete="off" required />
+        <div id="planBadge" class="badge muted">Waiting for API key</div>
+        <div class="hint">
+          Create a key at <a href="https://home.qwencloud.com/api-keys" target="_blank" rel="noopener">home.qwencloud.com/api-keys</a>.
+          Endpoint &amp; OpenAI-compatible routing are selected automatically.
+        </div>
+
+        <label for="label">Label (optional)</label>
+        <input id="label" type="text" placeholder="e.g. My QwenCloud Personal" autocomplete="off" />
+
+        <details>
+          <summary>Advanced (override base URL)</summary>
+          <label for="baseUrl">Custom Base URL</label>
+          <input id="baseUrl" type="url" placeholder="https://token-plan.ap-southeast-1.maas.aliyuncs.com" />
+        </details>
+      </div>
+
+      <div class="section">
+        <div class="step-title"><span>Step 2 · Quota Management</span><span>Optional</span></div>
+        <div class="hint" style="margin-top:0">
+          QwenCloud API keys are inference-only. Link your QwenCloud account via OAuth to view real Personal Token Plan credits &amp; reset times in CLIProxyAPI Quota Management.
+        </div>
+        <button type="button" id="oauthBtn" class="btn-secondary">Connect QwenCloud Account (for Quota)</button>
+        <div id="oauthStatus" class="status"></div>
+        <a id="oauthLink" class="oauth-link" target="_blank" rel="noopener" style="display:none"></a>
+      </div>
+
+      <button type="submit" id="saveBtn" class="btn-primary">Save &amp; Finish</button>
+      <div id="formStatus" class="status"></div>
+    </form>
+  </div>
+
+<script>
+(() => {
+  const params = new URLSearchParams(window.location.search);
+  const state = params.get("state") || "";
+  const apiKeyEl = document.getElementById("apiKey");
+  const labelEl = document.getElementById("label");
+  const baseUrlEl = document.getElementById("baseUrl");
+  const planBadge = document.getElementById("planBadge");
+  const oauthBtn = document.getElementById("oauthBtn");
+  const oauthStatus = document.getElementById("oauthStatus");
+  const oauthLink = document.getElementById("oauthLink");
+  const saveBtn = document.getElementById("saveBtn");
+  const formStatus = document.getElementById("formStatus");
+  let pollTimer = null;
+  let oauthActive = false;
+
+  function setStatus(el, kind, msg) {
+    el.className = "status show " + kind;
+    el.textContent = msg;
+  }
+
+  function updateBadge() {
+    const v = apiKeyEl.value.trim();
+    if (!v) {
+      planBadge.className = "badge muted";
+      planBadge.textContent = "Waiting for API key";
+    } else if (v.startsWith("sk-sp-")) {
+      planBadge.className = "badge ok";
+      planBadge.textContent = "Token Plan · token-plan.ap-southeast-1.maas.aliyuncs.com";
+    } else if (v.startsWith("sk-")) {
+      planBadge.className = "badge warn";
+      planBadge.textContent = "Pay-as-you-go · dashscope-intl.aliyuncs.com";
+    } else {
+      planBadge.className = "badge warn";
+      planBadge.textContent = "Unrecognized prefix (expected sk-sp- or sk-)";
+    }
+  }
+  apiKeyEl.addEventListener("input", updateBadge);
+
+  async function pollOAuth() {
+    try {
+      const res = await fetch("/api/oauth/poll?state=" + encodeURIComponent(state));
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(oauthStatus, "err", data.error || ("Poll error HTTP " + res.status));
+        oauthActive = false;
+        oauthBtn.disabled = false;
+        return;
+      }
+      if (data.status === "complete") {
+        const who = (data.user && (data.user.email || data.user.aliyun_id)) || "QwenCloud account";
+        setStatus(oauthStatus, "ok", "Connected: " + who + ". Quota Management is ready.");
+        oauthLink.style.display = "none";
+        oauthBtn.textContent = "Connected ✓";
+        oauthBtn.disabled = true;
+        oauthActive = false;
+        return;
+      }
+      if (data.status === "authorization_pending" || data.status === "slow_down") {
+        setStatus(oauthStatus, "warn", "Waiting for approval in the QwenCloud tab... (" + data.status + ")");
+        const delay = data.status === "slow_down" ? 5000 : 2000;
+        pollTimer = setTimeout(pollOAuth, delay);
+        return;
+      }
+      setStatus(oauthStatus, "err", "OAuth failed: " + data.status + ". Click above to try again.");
+      oauthActive = false;
+      oauthBtn.disabled = false;
+    } catch (err) {
+      pollTimer = setTimeout(pollOAuth, 4000);
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && oauthActive) {
+      if (pollTimer) clearTimeout(pollTimer);
+      pollOAuth();
+    }
+  });
+
+  oauthBtn.addEventListener("click", async () => {
+    if (pollTimer) clearTimeout(pollTimer);
+    oauthBtn.disabled = true;
+    setStatus(oauthStatus, "warn", "Starting QwenCloud device login...");
+    try {
+      const res = await fetch("/api/oauth/start?state=" + encodeURIComponent(state), { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(oauthStatus, "err", data.error || ("HTTP " + res.status));
+        oauthBtn.disabled = false;
+        return;
+      }
+      oauthLink.href = data.verification_url;
+      oauthLink.textContent = "Open verification link: " + data.verification_url;
+      oauthLink.style.display = "block";
+      window.open(data.verification_url, "_blank", "noopener");
+      setStatus(oauthStatus, "warn", "Waiting for approval in the QwenCloud tab...");
+      oauthActive = true;
+      pollTimer = setTimeout(pollOAuth, (data.interval || 2) * 1000);
+    } catch (err) {
+      setStatus(oauthStatus, "err", "Failed to start OAuth: " + err.message);
+      oauthBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    saveBtn.disabled = true;
+    setStatus(formStatus, "warn", "Saving credential...");
+    try {
+      const res = await fetch("/api/save?state=" + encodeURIComponent(state), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          api_key: apiKeyEl.value.trim(),
+          label: labelEl.value.trim(),
+          base_url: baseUrlEl.value.trim()
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(formStatus, "err", data.error || ("HTTP " + res.status));
+        saveBtn.disabled = false;
+        return;
+      }
+      if (pollTimer) clearTimeout(pollTimer);
+      oauthActive = false;
+      if (data.oauth_connected) {
+        setStatus(formStatus, "ok", "Saved with Quota OAuth linked! (" + (data.label || "QwenCloud") + "). You can return to CLIProxyAPI and close this tab.");
+      } else if (data.oauth_status && data.oauth_status !== "not_started") {
+        setStatus(formStatus, "warn", "Saved (API key only — inference works, but OAuth was '" + data.oauth_status + "'). To enable quota, log in again and wait for 'Connected ✓' before saving.");
+      } else {
+        setStatus(formStatus, "ok", "Saved (API key only)! (" + (data.label || "QwenCloud") + "). You can return to CLIProxyAPI and close this tab.");
+      }
+      saveBtn.textContent = "Saved ✓";
+    } catch (err) {
+      setStatus(formStatus, "err", "Save failed: " + err.message);
+      saveBtn.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>
